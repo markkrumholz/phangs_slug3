@@ -220,6 +220,26 @@ python plot_distances.py phangs_cluster_slug_summary.txt --err-range 0 5 \
     --abs-range 0 1 --log --scat-alpha 1
 ```
 
+### `plot_q_cdf.py`
+
+Plots the ionizing photon rate per unit mass of young clusters, from the
+outputs of `phangs_cluster_slug_nb.py`. It uses clusters whose median age
+is below 10^6.5 yr (`--max-log-age`). For each cluster, each of the 1st
+to 99th percentiles of log Q(H0) (from the percentile file) is divided by
+the cluster's median mass, M_50. At each percentile, the script takes the
+median and the 16th and 84th percentiles of these values across clusters.
+The plot shows the median as a solid line, with log10(Q(H0)/M_50) in
+photons/s/M☉ on the x axis and the CDF on the y axis. A shaded band covers
+the 16th to 84th percentile range. By default it reads
+`phangs_cluster_slug_nblib_summary.txt` and the matching
+`_percentiles.h5`, and writes `phangs_cluster_slug_nblib_QM_cdf.pdf`.
+Labels use LaTeX.
+
+```bash
+python plot_q_cdf.py
+python plot_q_cdf.py --max-log-age 6.8 --out QM_cdf_6.8.pdf
+```
+
 ### `galaxy_distributions.py`
 
 Computes the distribution of a cluster property ([Fe/H] by default) in
