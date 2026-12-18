@@ -78,6 +78,46 @@ memory, so the script processes clusters in chunks (`--chunk`, default
 500) and writes each chunk's posterior samples to the HDF5 file as it
 goes. A run on a 500-cluster sample peaked at about 12 GB of memory.
 
+### `phangs_cluster_slug_nb.py`
+
+The analysis with the narrowband library `phangs_hst_nb_lib.h5`, which
+is used for all analysis from here on. That library adds the WFC3/UVIS
+F657N and F658N and ACS/WFC F658N narrowband filters and the ionizing
+photon rate Q(HI) to the 8 broadband filters. It includes nebular emission,
+extinction, and a varying nebular covering factor. The script does
+everything `phangs_cluster_slug.py` does, with the same options, and also
+predicts two quantities that are not observed: the ionizing photon rate
+Q(H0) and the absolute Vega magnitude in WFC3/UVIS F658N (`--nb-filter`
+selects another filter). Both are added to cluster_slug's
+`inference_quantities`, so the posterior is over log M, log T, A_V,
+[Fe/H], log Q(H0), and M_F658N.
+
+- The broadband fit and the F658N magnitude use photometry with nebular
+  emission and extinction.
+- The library's nebular and extincted Q(HI) are zero, and cluster_slug
+  falls back to the intrinsic value, so the predicted Q(H0) is the
+  intrinsic ionizing photon rate.
+- The covering factor is not inferred, so the posterior is marginalized
+  over it. The prior is flat in the covering factor.
+
+Outputs, by default next to the script with the `_nblib` extension:
+
+- `phangs_cluster_slug_nblib_summary.txt`: as for
+  `phangs_cluster_slug.py`, plus the 5/16/50/84/95th percentiles of
+  `logQ` (log10 Q(H0) in photon/s) and `MF658N`.
+- `phangs_cluster_slug_nblib_samples.h5`: as for `phangs_cluster_slug.py`,
+  with the two predicted quantities as extra columns of `points`.
+- `phangs_cluster_slug_nblib_percentiles.h5` (`--out-pcts`): every
+  integer percentile, 1st to 99th, of the two predicted quantities. It has
+  a dataset `index` (N) of catalog indices and datasets `logQ` and
+  `M_F658N` (N × 99), with the rows matching `index`. Clusters without a
+  posterior are NaN.
+
+```bash
+python phangs_cluster_slug_nb.py              # first 20 clusters (test run)
+python phangs_cluster_slug_nb.py --ncluster 0 # whole catalog
+```
+
 ### `phangs_kde.py`
 
 Provides `load_kde(index, filename=None)`, which rebuilds the posterior

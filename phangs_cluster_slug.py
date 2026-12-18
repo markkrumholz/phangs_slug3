@@ -107,12 +107,14 @@ def make_prior(alpha_m=ALPHA_M, alpha_t=ALPHA_T, t_break=10.0**LOG_T_BREAK):
     Returns
     -------
     callable
-        prior(mass, age, av, feh), returning the prior probability density
+        prior(mass, age, ...), returning the prior probability density
         of library clusters per unit (linear) mass and age, up to a
         normalization: M^alpha_m (max(T, t_break) / t_break)^alpha_t. It is
-        flat in A_V and [Fe/H], so av and feh are unused.
+        flat in A_V, [Fe/H], and (for libraries with nebular emission) the
+        covering factor, so it ignores the remaining arguments cluster_slug
+        passes (A_V, [Fe/H], and the covering factor).
     """
-    def prior(mass, age, av, feh):
+    def prior(mass, age, *_):
         m = mass.to_value(u.Msun)
         t = age.to_value(u.yr)
         return m**alpha_m * (np.maximum(t, t_break) / t_break)**alpha_t
@@ -188,7 +190,7 @@ def read_catalog(filename, ncluster=None, skip=1, indices=None):
     return index, galaxy, phot, phot_err, filters
 
 
-def marginal_percentiles(pts, wgts, h2inv, names):
+def marginal_percentiles(pts, wgts, h2inv, names, percentiles=None):
     """
     Percentiles of each one-dimensional marginal of a posterior sample.
 
@@ -202,26 +204,34 @@ def marginal_percentiles(pts, wgts, h2inv, names):
         The posterior kernel's inverse squared bandwidth matrix.
     names : list of str
         The names of the nqty quantities.
+    percentiles : dict, optional
+        The percentiles to compute for each quantity, keyed by name;
+        quantities not in it get PERCENTILES (default: PERCENTILES for
+        every quantity).
 
     Returns
     -------
-    numpy.ndarray of float, shape (nqty, len(PERCENTILES))
+    numpy.ndarray of float, shape (nqty, len(PERCENTILES)), or list
         The percentiles of each quantity's marginal PDF; NaN if the
-        sample is empty.
+        sample is empty. If percentiles is given, a list with one array
+        per quantity instead, each as long as that quantity's list of
+        percentiles.
     """
-    out = np.full((len(names), len(PERCENTILES)), np.nan)
-    if len(wgts) == 0 or not np.any(wgts > 0):
-        return out
-    # The KDE reorders its data set and weights in place, so give it copies
-    kde = KDE(np.ascontiguousarray(pts, dtype=np.float64).copy(), h2Inv=h2inv,
-              w=np.ascontiguousarray(wgts, dtype=np.float64).copy(), names=list(names))
-    for i, name in enumerate(names):
-        marginal_kde = kde.marginalize([n for n in names if n != name])
-        out[i] = marginal_kde.percentile(0, PERCENTILES)
-    return out
+    plists = [PERCENTILES if percentiles is None else percentiles.get(n, PERCENTILES)
+              for n in names]
+    out = [np.full(len(pl), np.nan) for pl in plists]
+    if len(wgts) > 0 and np.any(wgts > 0):
+        # The KDE reorders its data set and weights in place, so give it copies
+        kde = KDE(np.ascontiguousarray(pts, dtype=np.float64).copy(), h2Inv=h2inv,
+                  w=np.ascontiguousarray(wgts, dtype=np.float64).copy(), names=list(names))
+        for i, name in enumerate(names):
+            marginal_kde = kde.marginalize([n for n in names if n != name])
+            out[i] = np.asarray(marginal_kde.percentile(0, plists[i]), dtype=float)
+    return out if percentiles is not None else np.array(out)
 
 
-def write_text(filename, index, galaxy, d5_err, d5_euc, pcts, names, prior_desc, library):
+def write_text(filename, index, galaxy, d5_err, d5_euc, pcts, names, prior_desc, library,
+               labels=None, label_desc=None):
     """
     Write the plain text summary.
 
@@ -247,10 +257,19 @@ def write_text(filename, index, galaxy, d5_err, d5_euc, pcts, names, prior_desc,
         Description of the prior, for the header.
     library : str
         The library used, for the header.
+    labels : dict, optional
+        Column label of each quantity (default QUANTITY_LABELS).
+    label_desc : str, optional
+        Header text defining the labels (default: that of
+        QUANTITY_LABELS' labels).
     """
-    cols = ["index", "galaxy", "d5_err", "d5_euc"] + [f"{QUANTITY_LABELS[n]}_{p:02d}"
+    labels = QUANTITY_LABELS if labels is None else labels
+    if label_desc is None:
+        label_desc = "logM = log10(M / Msun), logT = log10(age / yr), AV = A_V [mag], FeH = [Fe/H]"
+    cols = ["index", "galaxy", "d5_err", "d5_euc"] + [f"{labels[n]}_{p:02d}"
                                                        for n in names for p in PERCENTILES]
-    widths = [7, 9, 8, 8] + [8] * (len(cols) - 4)
+    # Each column is at least 8 wide, and wider than its name
+    widths = [7, 9, 8, 8] + [max(8, len(c) + 1) for c in cols[4:]]
     with open(filename, "w") as f:
         f.write("# cluster_slug posteriors for PHANGS-HST DR5 machine-classified class 1+2 clusters\n")
         f.write(f"# Library: {library}\n")
@@ -261,12 +280,12 @@ def write_text(filename, index, galaxy, d5_err, d5_euc, pcts, names, prior_desc,
         f.write(f"#   d5_euc = distance to the {N_NEIGHBOR}th nearest library neighbor with the Euclidean\n")
         f.write("#        norm, in mag (RMS over bands of the magnitude difference);\n")
         f.write("#   X_PP = PPth percentile of the marginal posterior of X, where\n")
-        f.write("#        logM = log10(M / Msun), logT = log10(age / yr), AV = A_V [mag], FeH = [Fe/H]\n")
+        f.write(f"#        {label_desc}\n")
         f.write("#" + "".join(f"{c:>{w}s}" for c, w in zip(cols, widths))[1:] + "\n")
         for i in range(len(index)):
             line = (f"{index[i]:{widths[0]}d}{galaxy[i]:>{widths[1]}s}"
                     f"{d5_err[i]:{widths[2]}.3f}{d5_euc[i]:{widths[3]}.3f}")
-            line += "".join(f"{v:8.3f}" for v in pcts[i].ravel())
+            line += "".join(f"{v:{w}.3f}" for v, w in zip(pcts[i].ravel(), widths[4:]))
             f.write(line + "\n")
 
 
